@@ -1,47 +1,59 @@
-# Food Classifier (MobileNetV2)
-- 5-class food classifier (`biryani`, `chapli_kebab`, `chocolate_cake`, `samosa`, `seekh_kebab`) using a frozen MobileNetV2 backbone with a GAP + softmax head.
-- Deterministic data split and evaluation live in `main3.ipynb` (portfolio-ready). Earlier explorations remain in `main.ipynb` / `main2.ipynb`.
-- Grad-CAM visualizations included for interpretability.
+# Pakistani Food Classifier (MobileNetV2 Transfer Learning + Grad-CAM)
 
-## Data
-- Raw: `Data_original/Train` (109 imgs) + `Data_original/Validation` (25 imgs), balanced across 5 classes.
-- Deterministic split (seed 42) built into `main3.ipynb`:
-  - `Data_split/train`: 80 images (≈14/13/23/17/13 per class)
-  - `Data_split/val`: 27 images (5/5/7/5/5)
-  - `Data_split/test`: 27 images (5/5/7/5/5)
-- Augmentation (train only): rotation ±30°, horizontal flip, zoom 0.2, width/height shift 0.15, brightness 0.8–1.2, shear 0.1, nearest fill.
+A 5-class image classifier for Pakistani dishes and desserts, built with transfer learning on a frozen ImageNet MobileNetV2 backbone. The dataset is very small (134 images), so the project leans on heavy data augmentation, a fixed-seed train/val/test split for reproducible evaluation, and Grad-CAM heatmaps to check that the model looks at the food and not at background cues. The trained model is served through a small FastAPI endpoint.
 
-## Modeling
-- Backbone: `tensorflow.keras.applications.MobileNetV2` (`include_top=False`, ImageNet weights), frozen.
-- Head: `GlobalAveragePooling2D` → `Dense(5, softmax)`.
-- Training: Adam, categorical cross-entropy, batch size 32 (train) / 16 (val/test), 5 epochs, seeds fixed for reproducibility.
+Classes: `biryani`, `chapli_kebab`, `chocolate_cake`, `samosa`, `seekh_kebab`.
 
-## Results (main3.ipynb, test split = 27 images)
-- Test accuracy: **96.3%**
-- Per-class (precision/recall): all perfect except `samosa` (0.83/1.00) and `seekh_kebab` (1.00/0.80).
-- Confusion matrix and Grad-CAM overlays are rendered in-notebook.
-- Note: test set is small; results are indicative, not definitive.
+## Key results
+
+- **96.3% test accuracy** on the held-out 27-image test split with the single-head model (frozen MobileNetV2, GAP, 5-way softmax).
+- The current `Finalized.ipynb` trains a two-head variant that keeps the original ImageNet head next to the new food head. Its saved output shows **88.9% test accuracy** on the same 27-image split.
+- The test set is tiny, so treat these numbers as indicative, not definitive.
+
+## What is inside
+
+| File | What it does |
+| --- | --- |
+| `exploration.ipynb` | Getting familiar with MobileNetV2: layers, kernel sizes, raw ImageNet predictions, first head swap, first augmentation trials. |
+| `augmentation-GradCam.ipynb` | Augmented training run, validation report and confusion matrix, error analysis on single images, first Grad-CAM implementation. |
+| `Finalized.ipynb` | Final pipeline: data inventory, deterministic split (seed 42), generators, seeding, model build (single-head and two-head versions), training, test evaluation, learning curves, Grad-CAM overlays. Saves the model to `saved_model_dir/`. |
+| `deploy.py` | FastAPI app that loads `saved_model_dir/food_classifier.keras` and exposes `/health` and `/predict` (top-k food labels, plus ImageNet top-k when the two-head model is used). |
+| `saved_model_dir/` | Trained model in `.keras` and `.h5` formats. |
+| `imagenet_class_index.json` | ImageNet label map used by the API for the ImageNet head. |
+| `notes.md` | Project summary and interview-style Q&A on transfer learning, fine-tuning, GAP and augmentation. |
+
+## Data and method
+
+- Raw data: 109 training and 25 validation images, roughly balanced across 5 classes (not committed; see `.gitignore`).
+- Deterministic split with seed 42: 80 train, 27 validation, 27 test images.
+- Augmentation (training only): rotation up to 30 degrees, horizontal flip, zoom 0.2, width and height shift 0.15, brightness 0.8 to 1.2, shear 0.1.
+- Model: MobileNetV2 (`include_top=False`, ImageNet weights, frozen), then `GlobalAveragePooling2D`, then `Dense(5, softmax)`.
+- Training: Adam, categorical cross-entropy, 5 epochs, fixed seeds.
+- Interpretability: Grad-CAM on the last convolutional block, shown as original image, overlay and raw heatmap with the predicted label and confidence.
+
+## Tech
+
+Python 3.12, TensorFlow / Keras, NumPy, Pandas, scikit-learn, Matplotlib, Seaborn, Pillow, FastAPI, Uvicorn, uv.
 
 ## How to run
-```bash
-python -m venv .venv
-source .venv/bin/activate  # or .venv\Scripts\activate on Windows
 
-# Install deps (uv lock included)
+```bash
+# install dependencies (uv.lock included)
 pip install uv
 uv sync
-# or: pip install tensorflow matplotlib numpy pandas scikit-learn seaborn
 
-jupyter notebook main3.ipynb
+# notebooks: open them in VS Code or Jupyter using the .venv kernel (ipykernel is included)
+
+# API
+uv run uvicorn deploy:app --reload
+# then send an image to the predict endpoint
+curl -F "file=@some_food.jpg" "http://127.0.0.1:8000/predict?food_top_k=3"
 ```
-- To avoid re-writing the deterministic split, skip the split cell when re-running; otherwise it recreates `Data_split/`.
-- Run cells in order: data inventory → split → generators (shuffle False for val/test) → seeds → model build/train → test eval → learning curves → Grad-CAM (regular and strong overlay).
 
-## Interpretability
-- Grad-CAM helper + “strong overlay” cell show original, overlay, and raw heatmap with predicted label/confidence.
-- Uses cached grad model and higher alpha to make activations visible; colormap uses the Matplotlib non-deprecated API.
+To retrain, put the images in `Data_original/Train/<class>/` and `Data_original/Validation/<class>/`, then run `Finalized.ipynb` top to bottom. Skip the split cell on later runs if you do not want `Data_split/` rebuilt.
 
-## Next steps (ideas)
-- Fine-tune upper MobileNetV2 blocks; compare EfficientNet/ResNet backbones.
-- Add a true hold-out test with more images; run multi-seed averages.
-- Save/export artifacts (`SavedModel`, history JSON) and add a simple inference script/Gradio demo.
+## Next steps
+
+- Fine-tune the upper MobileNetV2 blocks and compare EfficientNet or ResNet backbones.
+- Collect more images for a larger hold-out test set and report multi-seed averages.
+- Add a simple web demo on top of the API.
